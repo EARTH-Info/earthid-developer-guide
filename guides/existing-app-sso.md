@@ -17,8 +17,8 @@ For linked-account management on an existing profile, see [the secure associatio
 **No, not as the normal experience.** After a successful EarthID callback, your application must:
 
 1. Verify the OIDC response using a trusted framework/library (Authorization Code + PKCE, state/nonce, signing keys, exact issuer and client audience).
-2. Read the externally assigned **`issuer` + `sub`** pair, not just the person's name or email.
-3. Find the matching record in **your application's local account mapping**.
+2. Validate the OIDC `iss`/`sub` plus an approved, **verified email** (`email_verified = true`) or **verified NRIC** (`ic_no`/`nric` from an approved verified-MyKad profile). In the current EarthID implementation native `sub` can be `native:<email>`; it is **not necessarily an immutable GUID**.
+3. Find the local account using **verified normalized email or verified NRIC**, applying the application's approved matching policy. Keep `sub` as observed OIDC metadata and check identity-binding conflicts.
 4. Check the local account's status and policies.
 5. Create **your own secure application session** associated with the existing local user ID.
 6. Continue directly to the requested protected page, preserving a validated local return URL.
@@ -27,16 +27,16 @@ The user signs into EarthID Enterprise, then enters the business application. **
 
 ### First-time sign-in: the one-time linking exception
 
-If there is **no mapping yet**, do **not** silently grant access and do **not** auto-link a local account merely because the email, name or NRIC looks similar. An untrusted identity match can become an account-takeover vulnerability.
+If there is **no mapping yet**, check verified email (`trim + lowercase`) and/or approved verified NRIC for a **unique, non-conflicting match**. **Auto-associate is acceptable when the application policy explicitly allows it**—for example, a normal applicant account with one verified NRIC or a staff role assignment preapproved against a verified email. Do not use an unverified email, a self-typed NRIC or the email text embedded in `sub` to make that decision.
 
 Choose one **controlled** approach based on the system's risk:
 
-- **Existing account holder:** one-time proof of control of the old application account (for example, existing password plus any required step-up verification). Then store the approved EarthID identity association.
-- **Administrator-led migration:** an authorized administrator pre-maps a known staff account using an auditable, independently verified process.
+- **Eligible normal account:** automatically pair on a **unique verified email or NRIC** when approved by the application owner; no second login or mandatory manual linking screen.
+- **Preapproved roles:** match a **verified email** against the organization's approved assignment list; the application still enforces current roles and disabled-user status.
 - **New applicant:** apply an explicit, minimal registration/provisioning policy. Do not assign a staff or privileged role merely because an EarthID login succeeded.
-- **Uncertain match:** stop access, offer an assisted linking/review path. Never automatically choose from duplicate emails or personal data.
+- **Privileged/re-association or conflicting match:** require stronger local-account proof, approval or review when needed. Stop on duplicate candidates or conflicting email/NRIC.
 
-**If the old system has no usable local credentials**, an administrator-reviewed account linking process is safer than guessing based on matching personal attributes. “One-time linking” is a business decision and implementation step, **not a feature that OIDC performs automatically**.
+**Account association is an application policy, not an automatic OIDC feature.** Unique **verified** email/NRIC may support automatic association under an approved low-risk or preassigned workflow; a conflict, unverified attribute, high-privilege account takeover risk or sensitive relink calls for additional checks. See the [EarthID Identity Matching Policy](identity-matching-and-account-pairing.md).
 
 ### Let users see and manage their existing association
 
@@ -66,7 +66,7 @@ sequenceDiagram
   U->>E: Authenticate (or reuse valid SSO session)
   E-->>A: Authorization code at registered callback
   A->>E: Code exchange / OIDC validation
-  A->>D: Resolve external (issuer, sub)
+  A->>D: Resolve approved verified email / NRIC; retain observed sub
   D-->>A: Existing local user ID + status + permissions
   A->>A: Enforce active status; issue local session
   A-->>U: Open original protected page
@@ -78,18 +78,18 @@ No additional application login is needed. Existing app roles remain effective. 
 
 ```mermaid
 flowchart TD
-  A["Successful EarthID OIDC callback"] --> B{"Mapping for issuer + sub exists?"}
-  B -->|Yes| C{"Local account active and authorized?"}
+  A["Validated OIDC login"] --> B{"Unique verified email / NRIC match?"}
+  B -->|"Yes; policy allows auto-associate"| C{"Local account active and authorized?"}
   C -->|Yes| D["Create local application session"]
   C -->|No| E["Deny business access"]
-  B -->|No| F["One-time linking / provision policy"]
-  F --> G{"Existing account ownership verified or admin approves?"}
-  G -->|Yes| H["Persist unique, auditable mapping"]
+  B -->|"No match"| F["Approved JIT / invitation / review"]
+  B -->|"Conflict, unverified, privileged change"| G["Extra proof or admin review"]
+  G -->|"Approved"| H["Atomically save identity observation + audit"]
   H --> C
-  G -->|No| I["Deny or send for assisted review"]
+  G -->|"Not approved"| I["Deny; no role elevation"]
 ```
 
-**Do not implement a “link any existing user ID” form that trusts only a selected username.** The person must prove ownership of that local account or an administrator must approve the association through a controlled workflow.
+**Do not implement a “link any existing user ID” form that trusts only a username.** A unique verified email/NRIC can drive approved auto-association; account ownership proof or admin approval is needed for high-risk or conflicting cases, not for every ordinary returning user.
 
 ### C. App route after SSO login
 
@@ -112,21 +112,23 @@ Authentication is a **precondition**, not an authorization grant. A valid sessio
 
 ## 4. Database model: map external identity to existing local user
 
-Conceptual example for a new `user_external_identities` mapping table:
+Conceptual example for an application-managed identity association table (adapt indexing to the matching policy):
 
 ```sql
 CREATE TABLE user_external_identities (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   local_user_id BIGINT NOT NULL,
   issuer VARCHAR(512) NOT NULL,
-  subject VARCHAR(512) NOT NULL,
+  last_seen_sub VARCHAR(512) NOT NULL,
+  verified_email VARCHAR(320),
+  verified_nric_lookup VARCHAR(128),
   linked_at TIMESTAMP NOT NULL,
   linked_by VARCHAR(128) NOT NULL,
-  UNIQUE (issuer, subject)
+  UNIQUE (issuer, last_seen_sub) -- collision guard, NOT sole account lookup
 );
 ```
 
-Adapt SQL dialect, foreign key, indexing, audit design, and whether multiple external identities per local user are permitted to your database policy. `issuer` and `subject` are **opaque strings**, not MyKad numbers. The UNIQUE constraint prevents one external identity from resolving to multiple local users. The application should also explicitly govern whether a local account can have more than one external identity.
+Adapt SQL dialect, approved email/NRIC matching indexes, privacy controls, audit design and mapping cardinality to your database policy. **Current native EarthID `sub` is email-derived**, although other subject formats exist. `UNIQUE (issuer, last_seen_sub)` guards against duplicate bindings, **but does not replace verified email/NRIC matching** or make `sub` an immutable person ID.
 
 Suggested audit data: local user ID, issuer, opaque subject or protected reference, approved linking method, approver, timestamp, and unlink/relink events. Do not log raw tokens, secrets, full NRIC or unauthorized personal attributes.
 
@@ -134,11 +136,15 @@ Suggested audit data: local user ID, issuer, opaque subject or protected referen
 
 ```text
 claims = oidcLibrary.validateAndExchangeAuthorizationCode(callback)
-externalKey = (claims.issuer, claims.sub)   # stable within the issuer's rules
-
-mapping = db.findExternalIdentity(externalKey)
-if mapping is missing:
-    return startApprovedOneTimeLinkingFlow()
+email = lower(trim(claims.email)) IF claims.email_verified is true
+nric = approvedVerifiedNric(claims.ic_no OR claims.nric)
+candidates = db.findMatchingLocalUserByVerifiedEmailOrNric(email, nric)
+if candidate conflict: denyAndRequestReview()
+if one candidate and appPolicy.allowsAutoAssociate(candidate):
+    mapping = candidate
+else:
+    return approvedOnboardingOrStrongerProof()
+checkObservedSubjectConflictAndAudit(mapping, claims.iss, claims.sub)
 
 user = db.getLocalUser(mapping.local_user_id)
 if user is missing or user.disabled:
@@ -187,6 +193,10 @@ Possible rollout phases:
 4. Verify every role and disabled-user scenario.
 5. Decide whether the old login is retained, restricted or retired, with a documented rollback plan.
 
+### Verified identity reconciliation
+
+A verified email or verified NRIC is the **candidate lookup key** for account pairing; the previously observed `sub` remains useful for OIDC/session diagnostics and uniqueness checks. An unexpected `sub` change must not silently move an existing *privileged* local account. Check for conflicts, approved re-association policy and audit the change. Do not force a second password for every normal returning user.
+
 ## 8. Vendor acceptance criteria
 
 A vendor has **not finished integration** just because the EarthID login page appears. Minimum required proof:
@@ -196,7 +206,7 @@ A vendor has **not finished integration** just because the EarthID login page ap
 - Unmapped or disabled staff: denied privileged access.
 - Local role changes: affect business permission without changing EarthID identity.
 - Session expiry: repeat OIDC flow without losing the requested safe internal route.
-- No email-only/NRIC-only auto-linking; no open redirects.
+- No **unverified** email/NRIC or `sub`-only auto-linking; approved unique verified email/NRIC auto-association is supported. No open redirects.
 - Local logout and SSO-wide logout behavior separately documented and tested.
 - Old application and privileged fallback paths tested against regressions.
 

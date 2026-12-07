@@ -25,7 +25,7 @@ The agency introduces **EarthID Enterprise** as its shared identity provider. Th
 | Journey | Previously | With EarthID integration |
 | --- | --- | --- |
 | Returning staff member | Opens portal -> enters portal username/password -> dashboard | Opens portal -> EarthID authentication or active SSO -> existing dashboard |
-| Staff member's application identity | `user_id=246` | Still `user_id=246`; external `issuer + sub` mapping points to it |
+| Staff member's application identity | `user_id=246` | Still `user_id=246`; approved verified email / NRIC resolves the user; observed `iss`/`sub` retained |
 | Approval permissions | Local role/policy determines who can approve | **Unchanged**; same local role/policy |
 | New staff member | Admin creates local user | Admin still provisions/approves local user, then maps EarthID identity through a controlled process |
 | Expired local session | Prompts local login again | Redirect to EarthID; reauthentication depends on SSO session/policy |
@@ -38,7 +38,7 @@ The user should **not** enter a second application password on every successful 
 ```mermaid
 flowchart LR
   B["User browser"] -->|OIDC sign-in| E["EarthID Enterprise"]
-  E -->|Validated identity: issuer + sub| A["Existing licensing application"]
+  E -->|Validated verified email / NRIC and observed sub| A["Existing licensing application"]
   A --> M[("External identity mapping")]
   M --> U[("Existing local users")]
   U --> P["Local roles and policies"]
@@ -53,8 +53,9 @@ EarthID establishes **who authenticated**. The application establishes **which e
 
 - User's existing local ID: `246`
 - Local role: `licence_officer`
-- EarthID external subject: an opaque `sub`, scoped to a particular `issuer`
-- Unique mapping: `(issuer, sub) -> local_user_id 246`
+- Native EarthID `sub` can be email-derived (`native:<email>`), not a GUID
+- Approved unique **verified email / NRIC** -> `local_user_id 246`
+- Exact `iss`/`sub` retained for OIDC session/binding reference
 
 **Flow:** User opens a protected renewal application -> your application redirects to EarthID -> EarthID authenticates -> your backend validates the OIDC callback -> local user `246` is found and confirmed active -> your application creates its own secure session -> user continues the renewal.
 
@@ -76,12 +77,13 @@ This is **an application-owned feature**, not an EarthID remote account-manageme
 
 ## Scenario 2 — first-time EarthID sign-in, existing local account
 
-There is an EarthID identity but no matching local mapping. The user must **not** be silently mapped based only on a similar email, display name or NRIC.
+There is an EarthID identity but no existing association. An ordinary account **may be auto-associated using unique verified email or approved verified NRIC** when the app's policy permits it; a similar unverified email, display name, self-entered NRIC or `native:<email>` subject alone must not be trusted.
 
 **Preferred safe options:**
 
-- An approved administrator pre-links a known local account after checking identity through an authorized channel; or
-- The user performs a **one-time** existing-account proof/step-up flow, after which the unique external association is stored.
+- **Auto-associate an ordinary user** using a unique verified email/NRIC match when the application policy permits; or
+- Resolve staff permissions from a **preapproved email-keyed role assignment** after verifying email and checking active status; or
+- For a conflicting or privileged account change, use additional local-account proof or approved administrator review.
 
 **Result:** First-time linking is recorded and audited. At the **next** EarthID sign-in, the lookup is automatic. The one-time link is not equivalent to forcing the user to maintain two daily logins.
 

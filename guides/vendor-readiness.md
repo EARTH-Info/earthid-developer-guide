@@ -49,7 +49,7 @@ Prepare these items before integration:
 
 - Local user database and a stable `local_user_id` key.
 - Existing roles/permissions, disabled-user status, record-level access checks.
-- Unique mapping for **`(issuer, sub)` -> local_user_id**.
+- Approved account association using **verified normalized email or verified NRIC**, with observed OIDC `sub` retained for session/binding diagnostics and collision checks. See [Identity Matching Policy](identity-matching-and-account-pairing.md).
 - One-time linking, unlinking and migration/recovery process.
 - App's own secure session cookie, timeout, session-revocation and logout design.
 - Application audit events: login success/failure, local user mapping actions, significant business changes.
@@ -64,7 +64,7 @@ Prepare these items before integration:
 | --- | --- | --- |
 | **A. Assessment** | Runtime/architecture, local identity and roles inventory | Clear integration approach; no implicit user migration |
 | **B. Onboarding** | EarthID client registration and exact redirects | Test client approved; issuer/discovery checked |
-| **C. Integration** | Login, callback, unique subject mapping, local session | Mapped user reaches protected page without second login |
+| **C. Integration** | Login, callback, verified email/NRIC matching, observed subject, local session | Mapped user reaches protected page without second login |
 | **D. User migration** | One-time linking / controlled provisioning path | Re-login resolves same local user; duplicate identity blocked |
 | **E. UAT/security** | Failure paths, access control, logout, session expiry, audit | Results documented; high-severity findings fixed |
 | **F. Deployment handover** | Release artifact, environment settings, backup/rollback, runbook | Receiving operations team approves deployment readiness |
@@ -109,13 +109,13 @@ Keep screenshares and UAT recordings free of secrets, raw JWTs and personal info
 ## 7. Quick developer FAQ
 
 **Q: After successful EarthID login, do users need to sign in to my system again?**  
-**A:** No for mapped users. Your backend resolves `(issuer, sub)` to its local user and creates its session. A one-time linking step may be required for previously unmapped users.
+**A:** No. Validate OIDC, use an approved **verified email/NRIC** to resolve the local user and create the application session. A unique policy-approved match may auto-associate without a second password; reserve extra proof for conflicts or sensitive changes.
 
 **Q: Does EarthID replace my user table?**  
 **A:** No. Keep local user IDs, roles, business data and application-level authorization unless a separately planned migration changes that architecture.
 
 **Q: Is my local user ID the same as EarthID's `sub`?**  
-**A:** No. Treat `sub` as an opaque external identifier. Store the relationship in a unique mapping table.
+**A:** No. Native `sub` may be email-derived (`native:person@example.org`), not a GUID. Keep it as observed OIDC metadata; resolve the local account with a verified email or approved verified NRIC.
 
 **Q: Must I use MyDigital ID?**  
 **A:** Not necessarily. Authentication methods and released claims depend on the implementing organization's EarthID configuration. Your OIDC client should not assume any particular upstream identity provider.

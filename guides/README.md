@@ -20,6 +20,7 @@ Framework starters answer **how to initiate OIDC login**. These guides explain *
 ## Essential concepts before writing code
 
 - **[Linked EarthID Account profile UX](linked-account-profile.md)** — let users see and safely manage the link to their local account.
+- **[EarthID Email / NRIC Account Matching](identity-matching-and-account-pairing.md)** — native `sub` format, approved auto-association, verified claims and conflict handling.
 - **[Authentication vs Authorization](authentication-vs-authorization.md)** — who verifies identity, who manages application accounts, and who decides business permissions.
 - **[Best Practices](best-practices.md)** — secure OIDC callback, local user linking, RBAC, API checks, session expiry and UAT.
 - **[Frequently Asked Questions](FAQ.md)** — direct answers to common vendor integration questions, including first login and subsequent login.
@@ -47,10 +48,11 @@ Framework starters answer **how to initiate OIDC login**. These guides explain *
 EarthID Enterprise          Your application                Your business rules
 AUTHENTICATION              LOCAL IDENTITY MAPPING         AUTHORIZATION
 Who signed in?      ──────► Which local user is it? ────► What can they do?
-issuer + sub                 application_user_id             roles/policies/status
+verified email / NRIC        application_user_id             roles/policies/status
+(observed iss + sub)          (unique local match)            (checked in API)
 ```
 
-**A local user account is not a second login.** Once a verified EarthID identity is linked to a local account, subsequent successful EarthID sign-ins can resolve the same local user automatically. The application still creates and enforces its own security session, user status and permissions.
+**A local user account is not a second login.** Once an EarthID identity is safely matched by **verified email or approved verified NRIC**, subsequent SSO logins can resolve the same local user automatically. Current native EarthID `sub` is email-derived and should not be the sole durable account matching key. The application still creates and enforces its own security session, user status and permissions.
 
 ## Two different product journeys
 

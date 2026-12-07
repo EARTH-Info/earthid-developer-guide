@@ -40,11 +40,15 @@ For **new** applications, avoid treating the legacy-account linking experience a
 
 - Use EarthID for routine sign-in; do not create unnecessary local passwords.
 - Define **JIT applicant**, **invite-only staff**, and **accountless** policies as separate use cases.
-- Create local business profiles only as needed and with least privilege; protect first-time creation with unique `(issuer, sub)` constraints.
+- Create local business profiles only as needed and with least privilege; use approved **verified normalized email or verified NRIC** as the pairing candidate, while keeping an `(issuer, sub)` collision guard.
 - Never grant staff/admin roles solely because OIDC authentication succeeded.
 - Don't offer unrestricted Unlink when EarthID is the app's only sign-in method.
 
 Read [New Application Integration](new-application-sso.md) and [illustrative new portal case study](../case-studies/new-public-service-portal.md).
+
+### Verified identity matching policy
+
+When the EarthID subject is email-derived, do **not** treat a successful match on `native:<email>` as verified email proof. Use the signed `email` and `email_verified` claims, or approved verified `ic_no`/`nric`. If both identify different accounts, stop. Normal accounts may be **auto-associated when uniquely verified and policy-approved**, while administrator accounts require policy-appropriate controls for first pairing or sensitive changes. See the [provider-specific matching rules](identity-matching-and-account-pairing.md).
 
 ## 3. Validate every authentication response
 
@@ -56,10 +60,10 @@ Read [New Application Integration](new-application-sso.md) and [illustrative new
 
 ## 4. Map external users once, securely
 
-- Resolve external identity using the pair **`(issuer, sub)`**, not email, NRIC, name, phone or the first matching row.
+- **EarthID-specific:** native `sub` can be `native:<email>`, not a GUID. **Match existing accounts using unique verified normalized email (`email_verified=true`) or an approved verified NRIC**, not the `sub` string alone. Retain the exact observed `sub` for OIDC protocol/session reference. See [Identity Matching Policy](identity-matching-and-account-pairing.md).
 - Keep a unique constraint for the external identity; write linked/unlinked/relinked changes to a protected audit trail.
 - If existing local user is **already linked and active**, issue a local app session automatically—**no extra password**.
-- If **not linked**, perform one-time verified account control or administrator-approved mapping; deny privileged access until linking is approved.
+- If **not linked**, auto-associate a unique verified email/NRIC match when permitted by application policy; only require additional proof/admin review for conflicts, unverified identity evidence or high-risk privileged associations.
 - When multiple local accounts might match, stop and escalate rather than guessing.
 - Never assign “admin,” “officer,” “approver” or another privileged role simply because OIDC authentication succeeded.
 - Recheck disabled/revoked status when issuing an app session and whenever app policy or risk requires.

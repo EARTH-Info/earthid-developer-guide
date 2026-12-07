@@ -23,7 +23,7 @@ The public may submit a request, while designated staff review, approve or rejec
 
 - **Single application sign-in:** EarthID OIDC Authorization Code Flow + PKCE. No separate app password for routine sign-in.
 - **Distinct application user ID:** local ID used for submissions, audit and workflow assignment.
-- **Identity key:** exact validated pair `(issuer, sub)`.
+- **Local account matching:** unique **verified email or approved verified NRIC**; retain `(issuer, sub)` as observed OIDC metadata. Current native `sub` can be email-derived.
 - **Public enrolment:** approved JIT creation of a least-privilege `applicant` local user; **never** automatically assigns staff/admin permissions.
 - **Staff enrolment:** invite/preapprove in the application. First login of an unapproved person returns **Pending access** or **Access denied**.
 - **Access decisions:** API applies status, current role, resource ownership, assignment and process state.
@@ -43,7 +43,7 @@ sequenceDiagram
   Citizen->>IDP: Authenticate
   IDP-->>App: Authorization code
   App->>IDP: Exchange with PKCE; validate response
-  App->>DB: Find (issuer, sub)
+  App->>DB: Match verified email / approved verified NRIC; check observed sub
   alt First time and applicant JIT is approved
     App->>DB: Atomically create local applicant
   else Returning applicant
@@ -58,7 +58,7 @@ sequenceDiagram
 
 **What the applicant sees:** an EarthID login, then the portal. There is no second username/password screen or legacy account association.
 
-**What the app stores:** local user ID, external `issuer + sub`, account status, application records, audit and the minimum approved user details. It must not store unnecessary tokens as a permanent user profile.
+**What the app stores:** local user ID, verified normalized email or protected verified-NRIC reference, observed `issuer + sub`, account status, business records, audit and minimum approved user details. It must not store unnecessary tokens as a permanent user profile.
 
 ## 4. First staff journey
 
@@ -104,7 +104,7 @@ A new EarthID-only app generally **does not need** the legacy-app **Associate/Re
 | Applicant opens another person's request | API denies |
 | Reviewer accesses unassigned record | API denies unless explicitly permitted |
 | Staff account disabled | API denies despite valid EarthID authentication |
-| Profile claim \`email\` missing | Use verified `issuer + sub`; avoid identity failure based on optional display fields |
+| Email absent/unverified and verified NRIC unavailable | No automatic pairing to a pre-existing business account by `sub` alone; approved verification / onboarding |
 | Two simultaneous first logins | Atomic uniqueness prevents duplicates |
 | Privileged action | Current role, scope, ownership/workflow checks and audit enforced |
 | IdP unreachable or invalid callback | No unauthorized or default-user bypass |

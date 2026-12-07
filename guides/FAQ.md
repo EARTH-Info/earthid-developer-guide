@@ -24,19 +24,19 @@ No. That hostname is **fictional**. The real Issuer URL may contain an additiona
 
 ### 5. Does the user need an EarthID login and then a second login to my system?
 
-**No for a properly linked existing user.** Your app validates the EarthID OIDC callback, resolves `(issuer, sub)` to its own `local_user_id`, checks local status and creates its app session. The user is signed in **without entering the application's password again**. The exception is a controlled **one-time linking step** for an unlinked existing account.
+**No for a properly associated existing user.** Your app validates the EarthID OIDC callback, matches the **verified email/NRIC** to its own `local_user_id` under an approved policy, checks local status and creates its session. **No second application password** is needed. For a first-time normal user, a unique verified match can also be **auto-associated**; conflicts or high-risk cases need additional review.
 
 ### 6. My system already has a `users` table. Must I delete it?
 
-**No.** Keep local user IDs, roles, account state, licence/application records and your business authorization logic. Add a unique external-identity mapping for `(issuer, sub)`. EarthID is not a drop-in replacement for your application database.
+**No.** Keep local user IDs, roles, account state, licence/application records and business authorization. Implement approved matching by **verified email/NRIC** with conflict detection; retain the observed `iss`/`sub` for OIDC/session metadata. EarthID does not replace your application's database.
 
 ### 7. Is the EarthID `sub` the same as my local user ID or MyKad?
 
-**No assumption is valid.** In OIDC, `sub` is an opaque subject identifier scoped to the issuer. Store `issuer + sub` separately from your internal ID. Do not treat it as NRIC, email, a staff number or a universal person identifier.
+**No.** The current EarthID implementation uses `user.openId` as OIDC `sub`. For native accounts it can be an **email-derived string**, such as `native:person@example.org`, rather than a GUID. Do not parse an email from `sub` or use it as the sole key for pairing to a local account. Use an approved **verified email or verified NRIC** for candidate matching, and preserve the exact `iss`/`sub` as protocol/session observations. See [Identity Matching Policy](identity-matching-and-account-pairing.md).
 
 ### 8. How do I link a first-time EarthID user to an existing local user?
 
-Require **proof of control of the existing account** or an **administrator-approved identity mapping**, and keep an audit record. Email/name/NRIC similarity alone is not safe enough to link a privileged account. Once linked, future logins should resolve automatically.
+Use a **unique verified email** (`email_verified=true`) or approved **verified NRIC** to match the existing account. **Auto-association is acceptable for normal users** when the application policy permits it; no routine second login is needed. For a preapproved email-keyed role assignment, use verified email. Only conflicts, unverified attributes, sensitive identity changes or privileged takeover risks require stronger proof/admin review.
 
 ### 9. What if the user exists in EarthID but not in my application?
 
@@ -136,7 +136,7 @@ It provides a [vendor deployment-readiness template](vendor-readiness.md). Actua
 
 ### 31. Can the application match and link by email alone?
 
-**No.** Email is only a **display hint**, if granted by the IdP. It can be absent, changed or shared. The secure identity key is **(issuer, sub)** from a validated OIDC response, linked only after the user proves control of the local account or an administrator approves it.
+**Yes, if that email is verified** (`email_verified=true`) and the local match is unique, non-conflicting and policy-approved. Email must be normalized with `trim + lowercase`. For higher assurance, use an approved **verified NRIC**. Do not infer email verification from a `native:<email>` subject. Privileged account changes may require additional proof.
 
 ### 32. If I unlink EarthID, am I logged out everywhere or is my local account deleted?
 
@@ -164,10 +164,23 @@ Yes, as a registered **public client** using Authorization Code + PKCE with **no
 
 Ordinary OIDC authentication does not. **JIT provisioning is implemented by the application** after validating the response and checking its approved access policy, unless the organization has contracted a separate provisioning integration.
 
+### 38. EarthID `sub` looks like `native:person@example.org`. Is it a GUID?
+
+No. Current native-account creation derives `openId` from the registered email, and the OIDC provider emits that as `sub`. Treat it as an **exact observed subject**, not an immutable GUID. For account pairing use **verified email or approved verified NRIC**.
+
+### 39. Does verified email/NRIC matching always require another password?
+
+**No.** For normal accounts, a unique **verified email or NRIC** match can be **auto-associated** under the application's approved policy. A second login is not mandatory. For conflicts, unverified attributes and high-privilege account changes, additional proof/approval is appropriate.
+
+### 40. My application roles are assigned by email. Should I query `sub`?
+
+Use **verified normalized email** for deliberately email-keyed application role assignments. Do not query the `native:<email>` subject as a substitute for a verified email. Enforce current account status and approved roles, and retain `sub` for protocol/session reference and audit.
+
 ## Quick reference
 
 | What you want | Use |
 | --- | --- |
+| Match verified email / NRIC when native `sub` is email-derived | [Account Matching Policy](identity-matching-and-account-pairing.md) |
 | Start a new EarthID-integrated application | [New Application SSO-First Guide](new-application-sso.md) |
 | Let users view and manage their linked EarthID identity | [Linked EarthID Account profile UX](linked-account-profile.md) |
 | Let an existing staff user sign in once and keep local roles | [Existing-app SSO](existing-app-sso.md) |

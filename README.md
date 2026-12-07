@@ -30,7 +30,7 @@ These are vendor-neutral SVG illustrations. EarthID authenticates the user; the 
 
 **Who authorizes business actions?** **Your application/backend** is responsible for permission checks, local roles, active user status and record-level business rules. The organization can optionally govern application eligibility or defined groups/roles centrally through EarthID, **but only under a documented integration policy**; a successful EarthID login alone is never unrestricted business access.
 
-**How does an existing local user ID work?** After secure one-time linking of **`(issuer, sub)` to `local_user_id`**, returning users sign in through EarthID without another local password. Their local account remains the source of their application permissions.
+**How does an existing local user ID work?** After approved **verified email or verified NRIC** association with `local_user_id`, returning users sign in through EarthID without another local password. Native `sub` can be email-derived; keep it as an OIDC subject reference, not the only matching key. Their local account remains the source of their application permissions.
 
 - **[Authentication vs Authorization — roles and responsibility matrix](guides/authentication-vs-authorization.md)**
 - **[Developer FAQ — login twice? local user ID? token expiry? roles? MyDigital ID?](guides/FAQ.md)**
@@ -49,9 +49,10 @@ These are vendor-neutral SVG illustrations. EarthID authenticates the user; the 
 
 **Already have local user IDs, staff roles, permissions and business records?** EarthID Enterprise authenticates the user; **your application still owns its local accounts and authorization**. After a verified one-time association of `(issuer, sub)` with an existing `local_user_id`, returning users enter the application through EarthID **without another application password prompt**.
 
-If an existing account has not been linked yet, require a **controlled one-time linking or administrator approval**. Never automatically link a privileged user just because an email or MyKad number appears to match.
+An unlinked normal account **may be auto-associated** when a unique, non-conflicting **verified email or approved verified NRIC** match exists and the app policy permits. Reserve additional proof/review for conflicting, unverified or sensitive privileged account changes.
 
 - **[User Profile: show and manage the linked EarthID account](guides/linked-account-profile.md)** — recommended profile section with link status, Associate / Re-associate / Unlink, security policy and UAT.
+- **[Verified Email / NRIC Account Matching Policy](guides/identity-matching-and-account-pairing.md)** — actual native `sub`, safe auto-association, conflict handling and role assignment.
 - **[Step-by-step guide: preserve local users and add SSO](guides/existing-app-sso.md)** — first login, subsequent logins, account mapping, logout and session expiry.
 - **[Case study: upgrading an existing licensing/permit application](case-studies/legacy-licensing-portal.md)** — realistic staff/applicant journeys, renewal, local roles, account linking and failure scenarios.
 - **[Vendor integration and deployment readiness checklist](guides/vendor-readiness.md)** — questions to ask, operator-provided credentials, existing-user migration, UAT and handover.
@@ -113,7 +114,7 @@ Your application backend (or public SPA) -> Exchanges the code with PKCE and val
 Your application -> Creates its own session and applies its own permissions
 ```
 
-Your application should use the **(issuer, sub)** pair as an external identity key and independently enforce all business authorization. Additional claims, identity verification methods and organization-wide logout behavior depend on the implementing organization's configuration and approval.
+**EarthID-specific account matching:** current native OIDC `sub` may be `native:<email>`, not a GUID. For existing-account pairing, check **verified normalized email or approved verified NRIC** with duplicate/conflict detection. Retain validated `iss`/`sub` as protocol metadata. Your application independently enforces business authorization. See the [identity matching policy](guides/identity-matching-and-account-pairing.md). Additional claims, identity verification methods and organization-wide logout behavior depend on the implementing organization's configuration and approval.
 
 ## First-time developer checklist
 

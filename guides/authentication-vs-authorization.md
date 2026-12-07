@@ -9,7 +9,7 @@
 ## 1. The short answer: who does what?
 
 - **Authentication (AuthN):** The **organization's EarthID Enterprise deployment** authenticates the person, using the configured login methods. Your application is the OIDC relying party: it **must validate the authentication response** before treating anyone as signed in.
-- **Local identity/account mapping:** **Your application** associates the verified external identity **(issuer, sub)** with its own **local user ID**, under an approved one-time linking/provisioning policy.
+- **Local identity/account mapping:** **Your application** uses a **verified email or approved verified NRIC** to identify and associate the appropriate **local user ID** under its matching/provisioning policy; it retains the validated OIDC `(issuer, sub)` as protocol evidence. Native EarthID `sub` can be email-derived.
 - **Authorization (AuthZ):** **Your business application** decides whether the local user can access a page, API, business record or action using its own roles, status and business rules.
 - **Central access governance (optional):** The implementing **organization/EarthID administrator** can centrally manage application registrations, groups, roles, entitlement signals and coarse application access policy **where explicitly configured**. Your application must agree on the claim/policy contract and still enforce final business permissions. **Do not assume every EarthID deployment or OIDC token includes those attributes.**
 - **One-time MyKad identity verification:** EarthID's separate verification service can return a signed verification result after MyDigital ID authentication. **That is not an automatic application login or authorization grant.**
@@ -19,7 +19,7 @@
 | Term | Question it answers | Practical meaning |
 | --- | --- | --- |
 | **Authentication — AuthN** | **Who are you?** | EarthID confirms that the user authenticated through an approved identity method |
-| **Identity mapping** | **Which account in my system is yours?** | App resolves validated \`issuer + sub\` to its existing \`local_user_id\` |
+| **Identity mapping** | **Which account in my system is yours?** | App checks approved verified email / NRIC and associates it with its existing \`local_user_id\`; OIDC \`sub\` remains observed metadata |
 | **Authorization — AuthZ** | **What are you allowed to do?** | App checks its own roles, scopes (if applicable), policies, relationships, resource ownership and current account status |
 | **Provisioning** | **Should a user account be created or linked?** | App/organization applies an agreed approval and registration policy; never inferred from a matching name/email |
 | **Identity verification** | **Can this person prove specified attributes?** | A separate, transaction-scoped MyDigital ID verification challenge, when supported and approved |
@@ -57,7 +57,7 @@ Application policy checks:
 | OIDC client registration, issuer, redirect and scopes | **Primary** | Supply app details; configure RP | Obtain real values from organization |
 | Authorization Code + PKCE / OIDC response validation | Issues and signs tokens | **Must perform/validate** using a compliant library | Signature, issuer, audience, state, nonce, expiry |
 | User directory / central account lifecycle | May manage enterprise users | May hold existing local accounts | Two accounts serve different purposes |
-| Mapping \`issuer + sub\` to local \`user_id\` | May supply claims/approved directory mapping | **Owns application mapping** unless explicitly delegated | Controlled first-time linking |
+| Matching verified email / NRIC to local \`user_id\`; observing OIDC \`sub\` | May supply claims/approved directory mapping | **Owns application mapping** unless explicitly delegated | Controlled first-time linking |
 | Central app allowlist / group eligibility | May manage and emit authoritative policy signals | **Check** any agreed signals | This is not enough for record-level business access |
 | App user status, internal roles and permissions | Only if expressly delegated | **Default owner** | An active EarthID session cannot override a disabled local account |
 | Business/resource permissions | Usually no knowledge of local records | **Final enforcement** | E.g., whose application, bill, licence, appointment |
@@ -82,7 +82,7 @@ sequenceDiagram
   U->>E: Authenticate or reuse existing SSO
   E-->>App: Authorization code
   App->>E: Exchange code; validate response
-  App->>DB: Lookup mapping (issuer, sub)
+  App->>DB: Match approved verified email / NRIC; check observed subject
   alt Linked and active
     DB-->>App: local_user_id and active status
     App->>App: Create local secure session
@@ -126,7 +126,7 @@ Define the **source of truth per permission**; don't merge unreviewed role names
 - A centrally delegated decision is **not self-enforcing**. The application/API must call or check the authoritative policy decision, validate context and enforce the result.
 
 For a routine legacy application, the simplest and least disruptive default is:
-**EarthID AuthN → local \`issuer + sub\` mapping → existing local AuthZ**.
+**EarthID AuthN → verified email / NRIC matching → local user account → existing local AuthZ**. Retain OIDC `iss` and `sub` for protocol/session reference. See [EarthID Identity Matching](identity-matching-and-account-pairing.md).
 
 ## 6. Local sessions, OIDC tokens and expiry
 
@@ -157,7 +157,7 @@ For browser-only SPAs, the resource server/API must enforce the actual access de
 ## 8. Minimum acceptance tests
 
 - **Mapped user:** EarthID sign-in opens protected app without second password.
-- **Unmapped user:** one-time secure linking, **not** email-/NRIC-only automatic linking.
+- **Unmapped user:** approved **verified email/NRIC auto-association** is permitted when unique; conflicts or high-risk changes require review.
 - **Disabled user:** EarthID login succeeds, app denies.
 - **Unauthorized role:** can view permitted page, cannot approve/reject business record.
 - **Cross-user record:** changing URL or object ID does not expose another person's record.

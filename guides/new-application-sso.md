@@ -2,7 +2,7 @@
 
 **Audience:** developers building an application from scratch for an organization that operates EarthID Enterprise. There is **no legacy password database or existing local account to associate**.
 
-**Recommendation:** Design authentication around EarthID Enterprise from day one. Implement **application-owned authorization and business data** from day one, too. Not having a legacy user table does **not** mean that the application should have no user identity, no role policy, or no access checks.
+**Recommendation:** Design authentication around EarthID Enterprise from day one. Implement **application-owned authorization and business data** from day one, too. **For account matching and JIT provisioning, check a verified email or verified NRIC instead of assuming the OIDC `sub` is an immutable GUID.** Read the [EarthID-specific Account Matching Policy](identity-matching-and-account-pairing.md) before implementing a user lookup. Not having a legacy user table does **not** mean that the application should have no user identity, no role policy, or no access checks.
 
 > **Division of responsibility:** EarthID Enterprise authenticates the person; the application validates OIDC, establishes an application session (or handles tokens in an approved public-client SPA), manages any local profile/permissions required, and **enforces authorization in its APIs**.
 
@@ -16,7 +16,7 @@
 
 | New application | Identity/account design | On first valid EarthID login | Authorization |
 | --- | --- | --- | --- |
-| **Public applicant portal** with persistent applications, bookings or records | App-owned minimal user record, keyed by unique `(issuer, sub)` | **Just-in-time (JIT) create** a least-privilege applicant profile, *if the organization explicitly approves this policy* | App checks that each record belongs to the user or their authorized representative |
+| **Public applicant portal** with persistent applications, bookings or records | App-owned minimal user record; candidate matching by **verified email or verified NRIC**, with `sub` retained as OIDC metadata | **Just-in-time (JIT) create** a least-privilege applicant profile, *if the organization explicitly approves this policy* | App checks that each record belongs to the user or their authorized representative |
 | **Staff-only operational system** | App users and roles are **pre-approved / invited** by an administrator | Resolve an already-approved external identity; **deny or show Pending Access** if not provisioned | App checks staff role, assigned scope and business workflow |
 | **Mixed public/staff portal** | Separate public applicant provisioning from staff approval | Public can receive applicant role under policy; **staff privileges must never be self-assigned** | API enforces both role and record-level policy |
 | **Lightweight display app with no private records or persistent per-person state** | May not require its own user table | Validate OIDC and maintain approved application session / identity context | Still check access to any protected content; no implicit admin access |
@@ -58,7 +58,7 @@ Choose the relevant runnable example: [Next.js](../nextjs/README.md), [ASP.NET C
 flowchart LR
   U["User / Browser"] --> APP["New Application"]
   APP -->|"OIDC Authorization Code + PKCE"| IDP["EarthID Enterprise"]
-  IDP -->|"Validated issuer + sub"| APP
+  IDP -->|"Validated OIDC claims: iss, sub, verified email / NRIC where granted"| APP
   APP --> PR["Local Profile / User Registry (if needed)"]
   PR --> AZ["Roles + Business Authorization"]
   AZ --> API["Protected API / Business Data"]
@@ -82,125 +82,136 @@ For a new app, a small local users table is often still valuable for **audit tra
 | Central app eligibility/groups | May be centrally configured by organization **only under an explicit contract** |
 | Application session, audit and access revocation | Vendor application |
 
-## 4. Full first-time sign-in flow
+## 4. First-time sign-in: validate, check verified identity, then authorize
+
+The real EarthID Enterprise implementation issues `sub` from its internal `openId`; native accounts are currently created with an email-derived value such as `native:person@example.org`. **Do not assume this is an immutable GUID.** A token's `sub` is still mandatory OIDC information and must be validated, but it is **not** the sole key used to pair or discover local business accounts.
+
+The organization's approved `email` scope can provide `email` and `email_verified`. With approved `nric` scope, EarthID emits `ic_no`/`nric` only for verified MyKad profiles. When pairing, always check **verified email or verified NRIC**, as available and authorized.
 
 ```mermaid
 sequenceDiagram
   autonumber
-  actor User
-  participant App as New Application
-  participant EarthID as EarthID Enterprise
+  actor U as User
+  participant A as New Application
+  participant E as EarthID Enterprise
   participant DB as App User DB
-  User->>App: Open "Sign in"
-  App-->>User: Redirect to EarthID (code + PKCE + state + nonce)
-  User->>EarthID: Authenticate
-  EarthID-->>App: Authorization code at registered callback
-  App->>EarthID: Exchange code and validate signed OIDC response
-  App->>DB: Find application user by (issuer, sub)
-  alt Known and active
-    DB-->>App: Existing app user ID, role
-  else Unknown public applicant and JIT permitted
-    App->>DB: Create minimal "applicant" user atomically
-    DB-->>App: New app user ID + least-privilege role
-  else Unknown staff/invite-only user
-    App-->>User: Pending access / Access denied
+  U->>A: Open Sign In
+  A-->>U: Redirect with OIDC code + PKCE
+  U->>E: Authenticate
+  E-->>A: Authorization code
+  A->>E: Exchange code and validate ID token
+  A->>A: Check email_verified / approved verified NRIC
+  A->>DB: Search by approved verified email / NRIC
+  alt Existing unique user and policy permits
+    DB-->>A: Local user ID + status/role
+  else No match and public JIT explicitly allowed
+    A->>DB: Create least-privilege applicant atomically
+    DB-->>A: New local user ID
+  else Conflict or missing proof or staff not invited
+    A-->>U: Access pending / review / denied
   end
-  App->>App: Establish secure session for approved user
-  App-->>User: Open permitted application dashboard
+  Note over A,DB: Only approved active-user paths create app session
+  A-->>U: Create secure session for approved account
 ```
 
-**Important implementation detail:** The `Known and active` / `JIT permitted` paths proceed to an app session; the `Unknown staff` denial path **must stop** before creating an authorized session. A Mermaid sequence does not replace that branching rule.
+**Implementation constraint:** the denial branch **must terminate** without issuing a session. A diagram should not be mistaken for code that continues to session creation after denial.
 
-### First-time decision tree
+### Decision matrix
 
-```mermaid
-flowchart TD
-  A["Successful validated EarthID login"] --> B{"App user exists for issuer + sub?"}
-  B -->|Yes| C{"User active?"}
-  C -->|No| DENY["Deny access"]
-  C -->|Yes| SESSION["Issue app session with current local permissions"]
-  B -->|No| TYPE{"Application account policy?"}
-  TYPE -->|"Public JIT explicitly allowed"| CREATE["Create least-privilege applicant record"]
-  CREATE --> SESSION
-  TYPE -->|"Staff / invitation-only"| APPROVE["Pending approval or Deny"]
-  TYPE -->|"No app account required"| LIMIT["Use validated identity context for limited app purpose"]
-```
+| Result from validated token | Existing app match | Correct outcome |
+| --- | --- | --- |
+| Verified NRIC; optionally verified email | One matching applicant; all attributes consistent | Candidate approved under application policy |
+| Only verified email | One matching low-privilege account | Candidate, subject to approved account-owner proof and anti-takeover policy |
+| Verified email and NRIC point to different local users | Conflicting matches | **Stop**, no automatic account merge |
+| `email_verified = false` but `sub = native:<email>` | Matching local email | **Do not auto-pair** based on the subject-shaped email |
+| No verified email or NRIC | No existing account | Do not silently bind business records; offer approved verification/onboarding |
+| Valid user but staff/admin not approved | Any | **No staff privileges**; pending access or deny |
+| Known local account disabled | Any | **Deny** even though EarthID authentication succeeded |
+
+**Public self-registration:** A JIT-created *new* applicant is distinct from **claiming an existing account with records**. The latter is a more sensitive operation and requires stronger proof. The exact onboarding policy is defined by the implementing organization.
 
 ## 5. What gets stored locally?
 
-For apps with persistent business records, an example **conceptual** model:
+For apps that own persistent records, use an immutable **application-local user ID** and an explicit verified-identity matching policy.
 
 ```text
 application_users
-  id                    local, stable application ID
-  oidc_issuer           exact issuer from validated ID token
-  oidc_subject          opaque sub from validated ID token
-  display_name          optional, approved claim
-  email                 optional, approved claim; NOT unique identity key
+  id                    stable internal app user ID
+  email_normalized      optional, from verified email (trim + lowercase)
+  nric_lookup_key       optional, protected/HMAC reference for lawful matching
   status                active / pending / disabled
-  role                  e.g. applicant, officer, reviewer (application-owned)
+  business_role         app-controlled least-privilege role
   created_at
-  UNIQUE(oidc_issuer, oidc_subject)
+
+oidc_identity_observations
+  local_user_id          references application_users.id
+  issuer                 exact IdP issuer
+  last_seen_sub          observed OIDC sub (exact string; may be native:<email>)
+  link_assurance         verified email / verified NRIC / admin approval
+  linked_at / reviewed_at
+  audit_reference
 
 business_records
   id
-  owner_user_id         references application_users.id
+  owner_user_id          references application_users.id
   workflow_status
-  other_business_fields
 
 audit_events
-  actor_user_id         application_users.id
-  action
-  resource_id
-  timestamp
+  actor_user_id
+  action / resource / timestamp
 ```
 
-In a simple new application that supports only one EarthID issuer and one external identity per app account, keeping `issuer` and `sub` directly on the user table may be sufficient. For multiple identity providers, identity replacement, account recovery or multi-account linking, use a **separate external-identity mapping table**.
+**Important changes from a generic OIDC guide:**
 
-### Data-handling rules
+- **Do not rely on `UNIQUE(issuer, sub)` alone** as your application's only durable business-identity key; the current EarthID native subject is email-derived.
+- **Match candidate local accounts** with **verified normalized email or approved verified NRIC**, and check for collisions. If both are available but disagree, **stop**.
+- You can retain a uniqueness guard on `(issuer, last_seen_sub)` to prevent simultaneous conflicting bindings. It does **not** replace verified-attribute checks or ownership proof.
+- Persist `sub` as **last observed subject** for protocol/session reference. Never lowercase or parse it into an email, and do not unconditionally overwrite an old subject just because a different one signed in.
+- Keep any searchable NRIC encrypted/protected and use a keyed lookup strategy when justified; do not log or expose NRIC or tokens.
+- For staff/admin account association, require invitation, preapproval or strong independent account proof. A matching email is **not** sufficient by itself.
+- Implement uniqueness in the database and atomic transactions for concurrency. Role assignment always belongs to the application's business authorization policy.
 
-- Use **`(issuer, sub)`**, not display name, NRIC, email or telephone number, as the primary external identity key.
-- Do not invent an NRIC from `sub`, or assume it is a permanent identifier across issuers.
-- Do not require users to create another password if EarthID is the application's intended sign-in provider.
-- Store only business-required user data and claims the deployment actually supplies.
-- Keep the account **disabled/pending** when not approved; don't let a valid EarthID login override local suspension.
-- Use an atomic upsert/unique constraint for concurrent initial logins so duplicate local users cannot be created.
-- Only copy an approved group/role from EarthID into local authorization under an explicit claim, governance, freshness and revocation policy.
+Refer to the [Email / NRIC Account Matching Policy](identity-matching-and-account-pairing.md) for exact claim emission rules, sample matching logic and subject-change handling.
 
-## 6. JIT provisioning — when it is safe, and when it isn't
+## 6. JIT provisioning — create new applicants, not privileged accounts
 
-**JIT (Just-In-Time) provisioning** means creating a minimal local record **after a successfully validated OIDC login**, not creating an EarthID account.
+**JIT** means **your application** creates a minimal user profile after a successful OIDC login **and** a successful approved identity-onboarding decision. It does not mean EarthID creates your application accounts.
 
-Suitable example: a public applicant portal that allows any correctly authenticated user to register an application. The first login may create a local user with the role `applicant` and **zero pre-existing business records**.
-
-**Not suitable as an unrestricted default:** an internal operations portal where any authenticated person could be treated as an official staff member. For this case, **pre-provision or require invitation/approval**; the first login can resolve but must not grant privileged access.
-
-### Generic backend pseudocode
+For a public applicant portal, JIT may be allowed under an explicit organization-approved policy. The app should determine its identity requirements (for example, verified email, verified NRIC or a separate verification step). When someone appears to match an **existing** user, follow the account-claim policy rather than automatically creating a duplicate or transferring the account.
 
 ```text
-identity = oidc.validateCallback(code, state, nonce, pkce)
-key = (identity.iss, identity.sub)
+claims = oidcLibrary.validateCallback(code, state, nonce, pkce)
+email = lower(trim(claims.email)) IF claims.email_verified === true
+nric = normalize12(claims.nric OR claims.ic_no) IF approved verified-NRIC claim exists
+subject = claims.sub                    # validated exact OIDC subject
+
+if neither verified email nor verified NRIC exists:
+    return pendingIdentityVerification()
 
 db.transaction:
-    user = db.findUserByExternalKey(key)
+    emailMatches = lookupByVerifiedEmail(email) IF email present
+    nricMatches = lookupByProtectedNric(nric) IF nric present
+    if duplicate matches OR email/nric matches conflict:
+        return restrictedIdentityReview()
 
-    if user is absent:
-        if appPolicy.allowsPublicApplicantJIT:
-            user = db.createUserIfAbsent(key, status="active", role="applicant")
-        else:
-            stopWithAccessPendingOrDenied()
+    existing = agreedUniqueCandidate(emailMatches, nricMatches)
+    if existing:
+        if account ownership binding not yet approved:
+            return approvedAccountClaimOrAdminReview()
+        if existing.status != active:
+            deny()
+        user = existing
+    else:
+        if not approvedPublicApplicantJitPolicy:
+            return pendingInvitationOrDeny()
+        user = createLeastPrivilegeApplicantAtomically(email, nric)
 
-    if user.status != "active":
-        denyAccess()
-
-    // A local role is app-owned, NOT inferred from OIDC login success.
-    session.rotate()
-    session.signIn(user.id)
-
-redirectTo(approvedRelativeReturnPath)
+    checkSubjectChangeAndBindingConflicts(subject, user)
+    saveOrRefreshObservedSubjectUnderApprovedPolicy(user, claims.iss, subject)
+    issueSecureSessionForLocalUser(user.id)
 ```
 
-In real code, validate inputs before the transaction, prevent races with uniqueness constraints, and avoid committing partial changes when approval is required. Use the framework's standard session/auth middleware and server-side policy checks.
+**Never** auto-create or upgrade someone to a staff, reviewer, approver or administrator role merely because they have an authenticated EarthID session or a matching mailbox. For high-value business records, email-based candidate matching must include stronger account ownership checks or administrator review.
 
 ## 7. Authorization — required even for an entirely new app
 
@@ -278,8 +289,8 @@ If your new app genuinely supports multiple login providers or later needs ident
 | ID | Test | Expected |
 | --- | --- | --- |
 | NEW-01 | First valid public applicant login | If approved, create exactly one active least-privilege applicant |
-| NEW-02 | Second login for same external identity | Reuse same local app user ID; no duplicate |
-| NEW-03 | Two concurrent first logins | Atomic uniqueness; at most one local user |
+| NEW-02 | Returning user has the same verified email/NRIC but a different observed `sub` | Reconcile under approved binding policy; do not silently create duplicate or transfer privileged role |
+| NEW-03 | Two concurrent first logins | Atomic uniqueness on approved canonical identity key; at most one local user |
 | NEW-04 | Unknown person attempts staff portal | Denied / pending; no staff role created |
 | NEW-05 | Disabled app account authenticates successfully | App still denies access |
 | NEW-06 | Tampered state, nonce, signature, issuer, audience, expired token | No app session |
@@ -287,10 +298,14 @@ If your new app genuinely supports multiple login providers or later needs ident
 | NEW-08 | Applicant calls a reviewer/admin endpoint | API denies access |
 | NEW-09 | App session expires | Fresh approved auth flow; local user record preserved |
 | NEW-10 | App logout | Local session revoked; central SSO effects separately documented |
-| NEW-11 | Unexpected missing name/email claim | Sign-in and minimal profile work if not strictly required |
+| NEW-11 | Email absent/unverified and NRIC unavailable | No automatic account association to an existing local user; approved verification or pending path |
 | NEW-12 | Browser-only SPA | No Client Secret; API validates proper access token |
 | NEW-13 | Staff/user removal | Privileged access revoked according to app policy |
 | NEW-14 | Logs, errors and client bundle | No bearer tokens, secrets, NRIC or unintended personal data exposed |
+| NEW-15 | `sub = native:person@example.org` with `email_verified=false` | Do not use email text embedded in `sub` for auto-pairing |
+| NEW-16 | Verified email and NRIC match different local users | Conflict, denied until reviewed |
+| NEW-17 | Same email with different capitalization | Normalize email; keep exact `sub` case-sensitive |
+| NEW-18 | Staff member with a matched email but no approved role | No staff privileges; explicit authorization required |
 
 ## 12. FAQ for new projects
 
@@ -318,6 +333,7 @@ If your new app genuinely supports multiple login providers or later needs ident
 ## Related documentation
 
 - [New Public Service Portal case study](../case-studies/new-public-service-portal.md)
+- [EarthID-specific Email / NRIC Account Matching Policy](identity-matching-and-account-pairing.md)
 - [Authentication vs Authorization](authentication-vs-authorization.md)
 - [Security Best Practices](best-practices.md)
 - [Existing Application Integration](existing-app-sso.md)
